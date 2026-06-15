@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         pr0gramm – Danke Ohr Mono Audio
 // @namespace    https://pr0gramm.com/
-// @version      1.0.0
+// @version      1.1.0
 // @description  Detects "Danke linkes/rechtes Ohr" tags and converts video audio to mono (L+R mixed to both channels)
 // @author       you
 // @match        https://pr0gramm.com/*
@@ -25,6 +25,7 @@
     let graphVideo = null; 
     let monoActive = false;
     let graphBuilt = false;
+    let userForced = false;
 
     // Platform State
     let currentItemId = null;
@@ -118,7 +119,7 @@
     }
 
     function doApplyMono(video) {
-        if (!hasOhrTag()) return;
+        if (!hasOhrTag() && !userForced) return;
         if (graphBuilt && graphVideo === video && monoActive) return;
 
         const ctx = getCtx();
@@ -183,10 +184,19 @@
     function onToggleClick() {
         if (!graphBuilt) {
             const video = findActiveVideo();
-            if (video) scheduleApply(video);
+            if (video) {
+                userForced = true;
+                scheduleApply(video);
+            }
             return;
         }
-        if (monoActive) connectStereo(); else connectMono();
+        if (monoActive) {
+            connectStereo();
+            userForced = false;
+        } else {
+            connectMono();
+            userForced = true;
+        }
         updateToggleLabel();
     }
 
@@ -234,6 +244,12 @@
     function updateToggleLabel() {
         const t = document.getElementById(TOGGLE_ID);
         if (t) t.textContent = monoActive ? 'mono: an' : 'mono: aus';
+    }
+
+    // Make sure the toggle is present regardless of whether the Ohr tag was found
+    function ensureToggle() {
+        insertToggle();
+        updateToggleLabel();
     }
 
     function scanTagsFromDOM() {
@@ -308,6 +324,7 @@
         
         currentItemId = newId;
         knownTags = new Set();
+        userForced = false;
         teardownGraph();
         removeToggle();
         
@@ -317,6 +334,7 @@
     }
 
     function evaluateAndApply() {
+        ensureToggle();
         if (!hasOhrTag()) return;
         if (graphBuilt && monoActive) return;
         
