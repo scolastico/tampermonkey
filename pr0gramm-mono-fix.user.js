@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         pr0gramm – Danke Ohr Mono Audio
 // @namespace    https://pr0gramm.com/
-// @version      1.1.0
-// @description  Detects "Danke linkes/rechtes Ohr" tags and converts video audio to mono (L+R mixed to both channels)
+// @version      1.2.0
+// @description  Detects "Danke linkes/rechtes Ohr" tags and converts video audio to mono (L+R mixed to both channels). Works on the classic site (pr0gramm.com) and the new web app (pr0.app).
 // @author       scolastico
 // @match        https://pr0gramm.com/*
+// @match        https://pr0.app/*
 // @grant        none
 // @run-at       document-start
 // @updateURL    https://raw.githubusercontent.com/scolastico/tampermonkey/master/pr0gramm-mono-fix.user.js
@@ -22,10 +23,13 @@
     let gainL = null;
     let gainR = null;
     let passthroughNode = null;
-    let graphVideo = null; 
+    let graphVideo = null;
     let monoActive = false;
     let graphBuilt = false;
     let userForced = false;
+
+    // React app multi-navigation cache
+    let sourceNodeCache = new WeakMap();
 
     // Platform State
     let currentItemId = null;
@@ -44,10 +48,20 @@
     function getCtx() {
         if (!audioCtx || audioCtx.state === 'closed') {
             audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            sourceNodeCache = new WeakMap();
             graphBuilt = false;
             sourceNode = null;
         }
         return audioCtx;
+    }
+
+    function getSourceNode(ctx, video) {
+        let node = sourceNodeCache.get(video);
+        if (!node) {
+            node = ctx.createMediaElementSource(video);
+            sourceNodeCache.set(video, node);
+        }
+        return node;
     }
 
     function buildGraph(video) {
@@ -63,21 +77,21 @@
 
         if (graphBuilt) return;
 
-        sourceNode = ctx.createMediaElementSource(video);
+        sourceNode = getSourceNode(ctx, video);
         graphVideo = video;
 
         splitter = ctx.createChannelSplitter(2);
         merger = ctx.createChannelMerger(2);
-        
-        gainL = ctx.createGain(); 
-        gainR = ctx.createGain(); 
+
+        gainL = ctx.createGain();
+        gainR = ctx.createGain();
         gainL.gain.value = 0.5;
         gainR.gain.value = 0.5;
 
         sourceNode.connect(splitter);
         splitter.connect(gainL, 0);
         splitter.connect(gainR, 1);
-        
+
         gainL.connect(merger, 0, 0);
         gainR.connect(merger, 0, 0);
         gainL.connect(merger, 0, 1);
@@ -200,40 +214,66 @@
         updateToggleLabel();
     }
 
-    function insertToggle() {
-        if (document.getElementById(TOGGLE_WRAP_ID)) return;
-
-        const details = document.querySelector('.item-details');
-        if (!details) return;
-        
-        const blockSpan = details.querySelector('.item-block-user');
-        if (!blockSpan) return;
-
+    function buildToggleWrap() {
         const wrap = document.createElement('span');
         wrap.id = TOGGLE_WRAP_ID;
-        
+        wrap.style.display = 'inline-flex';
+        wrap.style.alignItems = 'center';
+        wrap.style.marginLeft = '8px';
+        wrap.style.whiteSpace = 'nowrap';
+
         const toggle = document.createElement('span');
         toggle.id = TOGGLE_ID;
         toggle.className = 'action';
         toggle.style.cursor = 'pointer';
+        toggle.style.userSelect = 'none';
+        toggle.style.opacity = '0.85';
         toggle.textContent = 'mono: an';
         toggle.addEventListener('click', onToggleClick);
 
-        wrap.appendChild(document.createTextNode('\u00a0\u00a0['));
+        wrap.appendChild(document.createTextNode('['));
         wrap.appendChild(toggle);
         wrap.appendChild(document.createTextNode(']'));
+        return wrap;
+    }
 
-        let insertAfter = blockSpan;
-        const next = blockSpan.nextSibling;
-        if (next && next.nodeType === 3 && next.textContent.includes(']')) {
-            insertAfter = next;
+    function insertToggle() {
+        if (document.getElementById(TOGGLE_WRAP_ID)) return true;
+
+        // pr0.app DOM Insertion
+        const meta = document.querySelector('[data-item-section="meta"]');
+        if (meta) {
+            const userLink = meta.querySelector('a[href^="/user/"]');
+            if (userLink) {
+                const usernameWrap = userLink.parentElement;
+                const row = usernameWrap && usernameWrap.parentElement;
+                if (row) {
+                    row.appendChild(buildToggleWrap());
+                    return true;
+                }
+            }
         }
-        
-        if (insertAfter.nextSibling) {
-            details.insertBefore(wrap, insertAfter.nextSibling);
-        } else {
-            details.appendChild(wrap);
+
+        // pr0gramm.com DOM Insertion
+        const details = document.querySelector('.item-details');
+        if (details) {
+            const blockSpan = details.querySelector('.item-block-user');
+            if (blockSpan) {
+                const wrap = buildToggleWrap();
+                let insertAfter = blockSpan;
+                const next = blockSpan.nextSibling;
+                if (next && next.nodeType === 3 && next.textContent.includes(']')) {
+                    insertAfter = next;
+                }
+                if (insertAfter.nextSibling) {
+                    details.insertBefore(wrap, insertAfter.nextSibling);
+                } else {
+                    details.appendChild(wrap);
+                }
+                return true;
+            }
         }
+        return false;
     }
 
     function removeToggle() {
@@ -246,13 +286,20 @@
         if (t) t.textContent = monoActive ? 'mono: an' : 'mono: aus';
     }
 
-    // Make sure the toggle is present regardless of whether the Ohr tag was found
     function ensureToggle() {
         insertToggle();
         updateToggleLabel();
     }
 
     function scanTagsFromDOM() {
+        const groups = document.querySelectorAll('[role="radiogroup"]');
+        for (const g of groups) {
+            const wrap = g.parentElement;
+            if (!wrap) continue;
+            const a = wrap.querySelector(':scope > a[href]');
+            if (a && OHR_RE.test(a.textContent.trim())) return true;
+        }
+
         const anchors = document.querySelectorAll('.item-tags .tag-link, .tags .tag-link');
         for (const a of anchors) {
             if (OHR_RE.test(a.textContent.trim())) return true;
@@ -261,8 +308,8 @@
     }
 
     function hasOhrTag() {
-        for (const tag of knownTags) { 
-            if (OHR_RE.test(tag)) return true; 
+        for (const tag of knownTags) {
+            if (OHR_RE.test(tag)) return true;
         }
         return scanTagsFromDOM();
     }
@@ -273,16 +320,16 @@
             const xhr = new OrigXHR(...arguments);
             let url = '';
             const origOpen = xhr.open.bind(xhr);
-            
-            xhr.open = function (method, targetUrl, ...rest) { 
-                url = targetUrl; 
-                return origOpen(method, targetUrl, ...rest); 
+
+            xhr.open = function (method, targetUrl, ...rest) {
+                url = targetUrl;
+                return origOpen(method, targetUrl, ...rest);
             };
-            
+
             xhr.addEventListener('load', () => {
-                try { 
+                try {
                     if (url && url.includes('/api/items/info')) {
-                        handleApiData(JSON.parse(xhr.responseText)); 
+                        handleApiData(JSON.parse(xhr.responseText));
                     }
                 } catch (_) {}
             });
@@ -297,10 +344,10 @@
         window.fetch = async function (input, init) {
             const url = typeof input === 'string' ? input : (input.url || '');
             const response = await origFetch(input, init);
-            
+
             if (url.includes('/api/items/info')) {
-                try { 
-                    response.clone().json().then(handleApiData).catch(() => {}); 
+                try {
+                    response.clone().json().then(handleApiData).catch(() => {});
                 } catch (_) {}
             }
             return response;
@@ -315,19 +362,21 @@
 
     function itemIdFromUrl() {
         const m = window.location.href.match(/\/(\d{6,})/);
-        return m ? m[1] : null;
+        if (m) return m[1];
+        const el = document.querySelector('[data-item-display]');
+        return el ? el.getAttribute('data-item-display') : null;
     }
 
     function onItemChange() {
         const newId = itemIdFromUrl();
         if (newId === currentItemId) return;
-        
+
         currentItemId = newId;
         knownTags = new Set();
         userForced = false;
         teardownGraph();
         removeToggle();
-        
+
         if (!currentItemId) return;
         setTimeout(() => evaluateAndApply(), 200);
         setTimeout(() => evaluateAndApply(), 800);
@@ -337,19 +386,22 @@
         ensureToggle();
         if (!hasOhrTag()) return;
         if (graphBuilt && monoActive) return;
-        
+
         const video = findActiveVideo();
-        if (!video) { 
-            waitForVideo(); 
-            return; 
+        if (!video) {
+            waitForVideo();
+            return;
         }
         scheduleApply(video);
     }
 
     function findActiveVideo() {
         return (
+            document.querySelector('[data-item-section="media"] video[src]') ||
+            document.querySelector('video[autoplay][src]') ||
             document.querySelector('.item-image-actual') ||
             document.querySelector('.item-image video') ||
+            document.querySelector('video[src]') ||
             document.querySelector('video')
         );
     }
@@ -363,18 +415,22 @@
         }, 250);
     }
 
+    function nodeIsRelevant(node) {
+        if (node.nodeType !== 1) return false;
+        if (node.matches && node.matches('[data-item-display], [data-item-section], video')) return true;
+        if (node.querySelector && node.querySelector('[data-item-display], [data-item-section="media"], video')) return true;
+        if (node.classList && (node.classList.contains('item-container') || node.classList.contains('tag'))) return true;
+        if (node.querySelector && node.querySelector('.item-container, .item-image-actual, video')) return true;
+        return false;
+    }
+
     function startDomObserver() {
         if (domObserver) return;
         domObserver = new MutationObserver((mutations) => {
             for (const m of mutations) {
                 if (m.type !== 'childList' || !m.addedNodes.length) continue;
                 for (const node of m.addedNodes) {
-                    if (node.nodeType !== 1) continue;
-                    if (
-                        node.classList.contains('item-container') ||
-                        node.classList.contains('tag') ||
-                        node.querySelector?.('.item-container, .item-image-actual, video')
-                    ) {
+                    if (nodeIsRelevant(node)) {
                         onItemChange();
                         setTimeout(() => evaluateAndApply(), 100);
                         break;
@@ -383,7 +439,7 @@
             }
         });
         domObserver.observe(document.body || document.documentElement, {
-            childList: true, 
+            childList: true,
             subtree: true
         });
     }
