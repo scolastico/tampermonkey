@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         pr0gramm – Danke Ohr Mono Audio
 // @namespace    https://pr0gramm.com/
-// @version      1.1.0
+// @version      1.1.1
 // @description  Detects "Danke linkes/rechtes Ohr" tags and converts video audio to mono (L+R mixed to both channels)
 // @author       scolastico
 // @match        https://pr0gramm.com/*
+// @match        https://pr0.app/*
 // @grant        none
 // @run-at       document-start
 // @updateURL    https://raw.githubusercontent.com/scolastico/tampermonkey/master/pr0gramm-mono-fix.user.js
