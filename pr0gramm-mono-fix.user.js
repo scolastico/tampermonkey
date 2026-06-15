@@ -3,7 +3,7 @@
 // @namespace    https://pr0gramm.com/
 // @version      1.1.0
 // @description  Detects "Danke linkes/rechtes Ohr" tags and converts video audio to mono (L+R mixed to both channels)
-// @author       you
+// @author       scolastico
 // @match        https://pr0gramm.com/*
 // @grant        none
 // @run-at       document-start
